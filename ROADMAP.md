@@ -1,0 +1,31 @@
+# Roadmap — VictorGPS
+
+The core is built: map and coordinate entry, system-wide mock through test providers and fused mock mode, a
+foreground service with Stop, Room profiles with quick switching, disclaimer and onboarding. CI is green.
+
+## G1 — Prove it on a phone
+
+- [ ] Install the CI debug APK on a real device and run the MANUAL end to end, on Android 13 and 14+ if possible
+      (Android 14 needs location permission before the location foreground service can start).
+- [ ] Confirm Stop leaves no test provider behind (the real location returns in Maps).
+
+## G2 — Safety and comfort
+
+- [ ] Optional auto-stop timer (for example 15, 30 or 60 minutes) so a forgotten mock does not keep faking the
+      location system-wide.
+- [ ] A clear banner while mocking is active, in addition to the notification.
+- [ ] Address and place search (README lists it as planned; search accepts coordinates only today). Use a geocoder
+      that allows app use, with its own user agent and rate limits.
+
+## G3 — Testing helpers
+
+- [ ] Simple routes: move between saved points at a set speed, for testing apps that track movement.
+- [ ] Import and export profiles as JSON.
+
+## G4 — Release
+
+- [ ] Release signing from the `VG_RELEASE_*` CI secrets, then a first GitHub Release (which pings fleet-fdroid).
+      Needs the owner's say-so.
+
+---
+*Victorious Framework*
