@@ -10,10 +10,13 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.text.format.DateFormat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.victorious.gps.R
+import com.victorious.gps.data.Prefs
+import com.victorious.gps.domain.AutoStop
 import com.victorious.gps.domain.Coordinates
 import com.victorious.gps.domain.CoordinateResult
 import com.victorious.gps.domain.CoordinateValidator
@@ -31,6 +34,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Date
 import java.util.Locale
 import javax.inject.Inject
 
@@ -38,6 +43,7 @@ import javax.inject.Inject
 @AndroidEntryPoint
 class MockLocationService : Service() {
     @Inject lateinit var controller: MockLocationController
+    @Inject lateinit var prefs: Prefs
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var loop: Job? = null
@@ -57,8 +63,10 @@ class MockLocationService : Service() {
         }
         val accuracy = intent?.getFloatExtra(EXTRA_ACC, 5f) ?: 5f
         val label = intent?.getStringExtra(EXTRA_LABEL)
+        val autoStopMinutes = prefs.autoStopMinutes
+        val deadline = AutoStop.deadline(System.currentTimeMillis(), autoStopMinutes)
         try {
-            startInForeground(r.coordinates, label)
+            startInForeground(r.coordinates, label, deadline)
         } catch (e: SecurityException) {
             // Android 14+: a location-type foreground service needs a granted location permission.
             _status.value = MockStatus.Error("Grant location permission first"); stopSelf(); return START_NOT_STICKY
@@ -70,8 +78,14 @@ class MockLocationService : Service() {
         _status.value = st
         if (st !is MockStatus.Running) { shutdown(); return START_NOT_STICKY }
         _current.value = r.coordinates
+        _endsAt.value = deadline
         loop = scope.launch {
             while (isActive) {
+                if (AutoStop.isExpired(System.currentTimeMillis(), deadline)) {
+                    _status.value = MockStatus.Error("Auto-stop: mock location turned off after $autoStopMinutes min")
+                    withContext(Dispatchers.Main) { shutdown() }
+                    break
+                }
                 controller.push(r.coordinates, accuracy, 0.0)
                 delay(1_000)
             }
@@ -79,7 +93,7 @@ class MockLocationService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun startInForeground(c: Coordinates, label: String?) {
+    private fun startInForeground(c: Coordinates, label: String?, deadline: Long?) {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, getString(R.string.channel_name), NotificationManager.IMPORTANCE_LOW)
@@ -90,7 +104,8 @@ class MockLocationService : Service() {
         val stop = PendingIntent.getService(
             this, 1, Intent(this, MockLocationService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE
         )
-        val text = String.format(Locale.US, "%s%.5f, %.5f", label?.let { "$it · " } ?: "", c.latitude, c.longitude)
+        val stopsAt = deadline?.let { " · stops at " + DateFormat.getTimeFormat(this).format(Date(it)) } ?: ""
+        val text = String.format(Locale.US, "%s%.5f, %.5f%s", label?.let { "$it · " } ?: "", c.latitude, c.longitude, stopsAt)
         val n: Notification = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_pin)
             .setContentTitle(getString(R.string.notif_title))
@@ -108,6 +123,7 @@ class MockLocationService : Service() {
         loop?.cancel(); loop = null
         controller.stop()
         _current.value = null
+        _endsAt.value = null
         if (_status.value is MockStatus.Running) _status.value = MockStatus.Idle
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -117,6 +133,7 @@ class MockLocationService : Service() {
         loop?.cancel()
         controller.stop()
         _current.value = null
+        _endsAt.value = null
         scope.cancel()
         super.onDestroy()
     }
@@ -134,6 +151,9 @@ class MockLocationService : Service() {
         val status: StateFlow<MockStatus> = _status
         private val _current = MutableStateFlow<Coordinates?>(null)
         val current: StateFlow<Coordinates?> = _current
+        private val _endsAt = MutableStateFlow<Long?>(null)
+        /** When the auto-stop timer will end the current mock (wall-clock ms), or null when it is off. */
+        val endsAt: StateFlow<Long?> = _endsAt
 
         fun start(context: Context, c: Coordinates, accuracy: Float = 5f, label: String? = null) {
             val i = Intent(context, MockLocationService::class.java)

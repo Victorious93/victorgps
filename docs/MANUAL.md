@@ -26,8 +26,15 @@ On the **Map** tab:
 Tap **Start mocking**. A notification "VictorGPS mock location active" appears and the fix is re-sent
 about once a second to the `gps` and `network` test providers, and to the fused provider if Google Play services is present.
 
-**Stop** from the notification action or the **Stop** button at the top of the app. Stopping removes the
+While a mock runs, a red banner at the top of the app says "Mock location ON for all apps", with the
+coordinates and, if a timer is set, the minutes left.
+
+**Stop** from the notification action or the **Stop** button in that banner. Stopping removes the
 test providers and turns fused mock mode off, so real location comes back.
+
+**Auto-stop.** Tap **Auto-stop** on the Map tab to cycle Off, 15, 30 and 60 minutes. The choice is kept and
+applies to mocks you start afterwards (a running mock keeps the timer it started with). When the time is up the
+mock stops by itself, exactly as if you had tapped Stop, and the notification shows the stop time while it runs.
 
 ## 3. Profiles
 
