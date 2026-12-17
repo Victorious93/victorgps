@@ -42,6 +42,10 @@ mock stops by itself, exactly as if you had tapped Stop, and the notification sh
   **target app package** (for example `com.example.app`). Names are unique, case-insensitive.
 - On the **Profiles** tab, **Use** starts mocking that profile. **Use + open app** also launches the tagged app.
   Tap a card to edit it. **Delete** removes it.
+- **Export** saves every profile to a JSON file wherever you pick in the system file picker (for example
+  Downloads or a cloud folder you choose). **Import** reads such a file back, on this phone or another one.
+  Imported profiles are added; one whose name is already used is skipped, not overwritten, and one with bad
+  values is counted as invalid. A message says how many of each there were. Nothing is uploaded by the app.
 
 ### About "per-app" profiles
 

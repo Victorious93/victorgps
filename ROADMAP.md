@@ -20,7 +20,7 @@ foreground service with Stop, Room profiles with quick switching, disclaimer and
 ## G3 — Testing helpers
 
 - [ ] Simple routes: move between saved points at a set speed, for testing apps that track movement.
-- [ ] Import and export profiles as JSON.
+- [x] Import and export profiles as JSON. (`data/ProfileTransfer`, Dec 17)
 
 ## G4 — Release
 

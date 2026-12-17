@@ -1,6 +1,7 @@
 package com.victorious.gps
 
 import com.victorious.gps.data.Clock
+import com.victorious.gps.data.ImportResult
 import com.victorious.gps.data.Profile
 import com.victorious.gps.data.ProfileDao
 import com.victorious.gps.data.ProfileRepository
@@ -81,5 +82,25 @@ class ProfileRepositoryTest {
             Profile(name = "acc", latitude = 0.0, longitude = 0.0, accuracyMeters = 0f),
         )
         for (b in bad) assertThrows(ProfileValidationException::class.java) { repo.normalize(b) }
+    }
+
+    @Test fun importAddsNewSkipsExistingNamesAndCountsInvalid() = runTest {
+        repo.save(p("Home"))
+        val result = repo.importAll(listOf(
+            p("home"),              // name already used (case-insensitive): skipped
+            p("Office", lat = 5.0), // added
+            p("office"),            // duplicate within the same file: skipped
+            p("Bad", lat = 95.0),   // invalid
+            p("  Beach  ").copy(id = 77), // id from another phone is ignored
+        ))
+        assertEquals(ImportResult(added = 2, skippedExisting = 2, invalid = 1), result)
+        val names = repo.all().map { it.name }
+        assertEquals(listOf("Beach", "Home", "Office"), names)
+        assertEquals(5.0, repo.all().first { it.name == "Office" }.latitude, 0.0)
+    }
+
+    @Test fun importSummaryReadsNaturally() {
+        assertEquals("Imported 3", ImportResult(3, 0, 0).summary())
+        assertEquals("Imported 1, 2 skipped (name already used), 1 invalid", ImportResult(1, 2, 1).summary())
     }
 }

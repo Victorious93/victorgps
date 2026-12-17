@@ -3,6 +3,7 @@ package com.victorious.gps.data
 import com.victorious.gps.domain.CoordinateResult
 import com.victorious.gps.domain.CoordinateValidator
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -34,6 +35,27 @@ class ProfileRepository @Inject constructor(
     }
 
     suspend fun delete(profile: Profile) = dao.delete(profile)
+
+    /** Current profiles, for export. */
+    suspend fun all(): List<Profile> = dao.observeAll().first()
+
+    /**
+     * Adds imported profiles as new rows. A profile whose name is already used (here or earlier in the same file)
+     * is skipped rather than overwritten; one that fails validation is counted as invalid.
+     */
+    suspend fun importAll(profiles: List<Profile>): ImportResult {
+        var added = 0; var skipped = 0; var invalid = 0
+        for (p in profiles) {
+            val clean = try {
+                normalize(p.copy(id = 0))
+            } catch (e: ProfileValidationException) {
+                invalid++; continue
+            }
+            if (dao.getByName(clean.name) != null) { skipped++; continue }
+            dao.insert(clean); added++
+        }
+        return ImportResult(added, skipped, invalid)
+    }
 
     internal fun normalize(p: Profile): Profile {
         val name = p.name.trim()
