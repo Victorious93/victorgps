@@ -80,15 +80,15 @@ class MockLocationController @Inject constructor(
     }
 
     @SuppressLint("MissingPermission")
-    fun push(c: Coordinates, accuracy: Float, altitude: Double) {
+    fun push(c: Coordinates, accuracy: Float, altitude: Double, speed: Float = 0f, bearing: Float = 0f) {
         for (p in added) {
             try {
-                lm.setTestProviderLocation(p, build(p, c, accuracy, altitude))
+                lm.setTestProviderLocation(p, build(p, c, accuracy, altitude, speed, bearing))
             } catch (e: Exception) {
                 Log.w(TAG, "push to $p failed", e)
             }
         }
-        fused?.setMockLocation(build("fused", c, accuracy, altitude))
+        fused?.setMockLocation(build("fused", c, accuracy, altitude, speed, bearing))
             ?.addOnFailureListener { Log.w(TAG, "fused setMockLocation failed", it) }
     }
 
@@ -127,7 +127,7 @@ class MockLocationController @Inject constructor(
         )
     }
 
-    private fun build(provider: String, c: Coordinates, accuracy: Float, altitude: Double) =
+    private fun build(provider: String, c: Coordinates, accuracy: Float, altitude: Double, speed: Float, bearing: Float) =
         Location(provider).apply {
             latitude = c.latitude
             longitude = c.longitude
@@ -135,8 +135,8 @@ class MockLocationController @Inject constructor(
             this.altitude = altitude
             time = System.currentTimeMillis()
             elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
-            speed = 0f
-            bearing = 0f
+            this.speed = speed
+            this.bearing = bearing
             verticalAccuracyMeters = accuracy
             speedAccuracyMetersPerSecond = 0.1f
             bearingAccuracyDegrees = 0.1f
