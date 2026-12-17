@@ -46,6 +46,12 @@ mock stops by itself, exactly as if you had tapped Stop, and the notification sh
   Downloads or a cloud folder you choose). **Import** reads such a file back, on this phone or another one.
   Imported profiles are added; one whose name is already used is skipped, not overwritten, and one with bad
   values is counted as invalid. A message says how many of each there were. Nothing is uploaded by the app.
+- **Route** (needs two saved profiles) moves the mock between profiles, for testing apps that track movement.
+  Tap the profiles in the order to visit them (up to 20), set a speed between 1 and 200 km/h, and tap
+  **Start route**. The dialog shows the distance and roughly how long it takes. The mock travels in straight
+  lines from point to point, reporting speed and heading, then stays on the last point until you tap Stop or
+  the auto-stop timer ends it. The banner shows which point it is heading to. Like any mock, a route applies to
+  every app.
 
 ### About "per-app" profiles
 
