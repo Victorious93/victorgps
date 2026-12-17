@@ -1,6 +1,8 @@
 package com.victorious.gps.ui
 
 import android.content.Context
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -41,6 +43,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.victorious.gps.data.Profile
+import com.victorious.gps.data.ProfileTransfer
 import com.victorious.gps.domain.AutoStop
 import com.victorious.gps.domain.CoordinateResult
 import com.victorious.gps.domain.CoordinateValidator
@@ -70,6 +73,12 @@ fun MainScreen(vm: MainViewModel, onShowSetup: () -> Unit) {
     val current by MockLocationService.current.collectAsState()
     val endsAt by MockLocationService.endsAt.collectAsState()
     var autoStop by remember { mutableIntStateOf(vm.prefs.autoStopMinutes) }
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(ProfileTransfer.MIME)) { uri ->
+        if (uri != null) vm.exportTo { context.contentResolver.openOutputStream(uri, "wt") }
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.importFrom { context.contentResolver.openInputStream(uri) }
+    }
     LaunchedEffect(msg) { msg?.let { snack.showSnackbar(it); vm.message.value = null } }
     LaunchedEffect(status) {
         when (val s = status) {
@@ -114,6 +123,8 @@ fun MainScreen(vm: MainViewModel, onShowSetup: () -> Unit) {
                     onOpenTarget = { p -> launchTarget(context, p.targetPackage) { vm.message.value = it } },
                     onSave = { p -> vm.save(p) },
                     onDelete = { vm.delete(it) },
+                    onExport = { exportLauncher.launch("victorgps-profiles.json") },
+                    onImport = { importLauncher.launch(arrayOf(ProfileTransfer.MIME, "text/plain", "application/octet-stream")) },
                 )
                 else -> HelpTab(onShowSetup)
             }
@@ -255,10 +266,16 @@ private fun ProfilesTab(
     onOpenTarget: (Profile) -> Unit,
     onSave: (Profile) -> Unit,
     onDelete: (Profile) -> Unit,
+    onExport: () -> Unit,
+    onImport: () -> Unit,
 ) {
     var editing by remember { mutableStateOf<Profile?>(null) }
+    Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = onImport) { Text("Import") }
+        OutlinedButton(onClick = onExport, enabled = profiles.isNotEmpty()) { Text("Export") }
+    }
     if (profiles.isEmpty()) {
-        Text("No profiles yet. Pick a spot on the Map tab and tap \"Save profile\".", Modifier.padding(16.dp))
+        Text("No profiles yet. Pick a spot on the Map tab and tap \"Save profile\", or import a file.", Modifier.padding(16.dp))
     }
     LazyColumn(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(profiles, key = { it.id }) { p ->
