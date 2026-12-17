@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -32,6 +33,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -45,6 +47,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.victorious.gps.data.Profile
 import com.victorious.gps.data.ProfileTransfer
 import com.victorious.gps.domain.AutoStop
+import com.victorious.gps.domain.Route
 import com.victorious.gps.domain.CoordinateResult
 import com.victorious.gps.domain.CoordinateValidator
 import com.victorious.gps.domain.Coordinates
@@ -72,6 +75,7 @@ fun MainScreen(vm: MainViewModel, onShowSetup: () -> Unit) {
     val status by MockLocationService.status.collectAsState()
     val current by MockLocationService.current.collectAsState()
     val endsAt by MockLocationService.endsAt.collectAsState()
+    val routeInfo by MockLocationService.routeInfo.collectAsState()
     var autoStop by remember { mutableIntStateOf(vm.prefs.autoStopMinutes) }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(ProfileTransfer.MIME)) { uri ->
         if (uri != null) vm.exportTo { context.contentResolver.openOutputStream(uri, "wt") }
@@ -99,7 +103,7 @@ fun MainScreen(vm: MainViewModel, onShowSetup: () -> Unit) {
                 Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Profiles") })
                 Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("Help") })
             }
-            ActiveMockBanner(current, endsAt, onStop = { MockLocationService.stop(context) })
+            ActiveMockBanner(current, endsAt, routeInfo, onStop = { MockLocationService.stop(context) })
             when (tab) {
                 0 -> MapTab(
                     latText, lngText,
@@ -124,6 +128,10 @@ fun MainScreen(vm: MainViewModel, onShowSetup: () -> Unit) {
                     onSave = { p -> vm.save(p) },
                     onDelete = { vm.delete(it) },
                     onExport = { exportLauncher.launch("victorgps-profiles.json") },
+                    onStartRoute = { points, kmh ->
+                        MockLocationService.startRoute(context, points.map { Coordinates(it.latitude, it.longitude) }, kmh,
+                            label = points.joinToString(" → ") { it.name })
+                    },
                     onImport = { importLauncher.launch(arrayOf(ProfileTransfer.MIME, "text/plain", "application/octet-stream")) },
                 )
                 else -> HelpTab(onShowSetup)
@@ -137,7 +145,7 @@ fun MainScreen(vm: MainViewModel, onShowSetup: () -> Unit) {
  * system-wide and easy to forget: every app, maps and emergency features included, sees the fake location.
  */
 @Composable
-private fun ActiveMockBanner(current: Coordinates?, endsAt: Long?, onStop: () -> Unit) {
+private fun ActiveMockBanner(current: Coordinates?, endsAt: Long?, routeInfo: String?, onStop: () -> Unit) {
     if (current == null) {
         Text("Mock location: off", Modifier.fillMaxWidth().padding(12.dp), style = MaterialTheme.typography.bodyMedium)
         return
@@ -166,6 +174,9 @@ private fun ActiveMockBanner(current: Coordinates?, endsAt: Long?, onStop: () ->
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onErrorContainer,
                 )
+                routeInfo?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
+                }
             }
             Button(onClick = onStop) { Text("Stop") }
         }
@@ -268,11 +279,17 @@ private fun ProfilesTab(
     onDelete: (Profile) -> Unit,
     onExport: () -> Unit,
     onImport: () -> Unit,
+    onStartRoute: (List<Profile>, Double) -> Unit,
 ) {
     var editing by remember { mutableStateOf<Profile?>(null) }
+    var routing by remember { mutableStateOf(false) }
     Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onClick = onImport) { Text("Import") }
         OutlinedButton(onClick = onExport, enabled = profiles.isNotEmpty()) { Text("Export") }
+        OutlinedButton(onClick = { routing = true }, enabled = profiles.size >= Route.MIN_POINTS) { Text("Route") }
+    }
+    if (routing) {
+        RouteDialog(profiles, onDismiss = { routing = false }) { points, kmh -> routing = false; onStartRoute(points, kmh) }
     }
     if (profiles.isEmpty()) {
         Text("No profiles yet. Pick a spot on the Map tab and tap \"Save profile\", or import a file.", Modifier.padding(16.dp))
@@ -296,6 +313,57 @@ private fun ProfilesTab(
         }
     }
     editing?.let { p -> ProfileDialog(p, onDismiss = { editing = null }) { onSave(it); editing = null } }
+}
+
+/**
+ * Picks saved profiles in order and a speed (ROADMAP G3). The mock then moves from point to point in straight
+ * lines and holds the last point until Stop or auto-stop.
+ */
+@Composable
+private fun RouteDialog(profiles: List<Profile>, onDismiss: () -> Unit, onStart: (List<Profile>, Double) -> Unit) {
+    val order = remember { mutableStateListOf<Long>() }
+    var kmh by remember { mutableStateOf("5") }
+    val chosen = order.mapNotNull { id -> profiles.firstOrNull { it.id == id } }
+    val check = Route.of(chosen.map { Coordinates(it.latitude, it.longitude) }, kmh.replace(',', '.').toDoubleOrNull() ?: Double.NaN)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Route between profiles") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Tap profiles in the order to visit them. Tap again to remove.", style = MaterialTheme.typography.bodySmall)
+                LazyColumn(Modifier.heightIn(max = 260.dp)) {
+                    items(profiles, key = { it.id }) { p ->
+                        val n = order.indexOf(p.id)
+                        Text(
+                            (if (n >= 0) "${n + 1}. " else "○ ") + p.name,
+                            Modifier.fillMaxWidth().clickable {
+                                if (n >= 0) order.remove(p.id) else if (order.size < Route.MAX_POINTS) order.add(p.id)
+                            }.padding(vertical = 6.dp),
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    kmh, { kmh = it }, label = { Text("Speed (km/h)") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                )
+                when (check) {
+                    is Route.Result.Valid -> Text(
+                        String.format(Locale.US, "%.2f km, about %d min", check.route.totalMeters / 1000,
+                            Math.round(check.route.durationSeconds / 60)),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    is Route.Result.Invalid -> Text(check.reason, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+                Text("Mock location still applies to every app while the route runs.", style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = check is Route.Result.Valid, onClick = {
+                onStart(chosen, kmh.replace(',', '.').toDouble())
+            }) { Text("Start route") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable

@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import android.text.format.DateFormat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -17,6 +18,7 @@ import androidx.core.content.ContextCompat
 import com.victorious.gps.R
 import com.victorious.gps.data.Prefs
 import com.victorious.gps.domain.AutoStop
+import com.victorious.gps.domain.Route
 import com.victorious.gps.domain.Coordinates
 import com.victorious.gps.domain.CoordinateResult
 import com.victorious.gps.domain.CoordinateValidator
@@ -54,7 +56,18 @@ class MockLocationService : Service() {
         if (intent?.action == ACTION_STOP) {
             shutdown(); return START_NOT_STICKY
         }
-        val r = CoordinateValidator.validate(
+        val lats = intent?.getDoubleArrayExtra(EXTRA_ROUTE_LATS)
+        val route: Route? = if (intent == null || lats == null) null else {
+            val lngs = intent.getDoubleArrayExtra(EXTRA_ROUTE_LNGS) ?: DoubleArray(0)
+            val points = if (lats.size == lngs.size) lats.indices.map { Coordinates(lats[it], lngs[it]) } else emptyList()
+            when (val rr = Route.of(points, intent.getDoubleExtra(EXTRA_ROUTE_KMH, Double.NaN))) {
+                is Route.Result.Valid -> rr.route
+                is Route.Result.Invalid -> {
+                    _status.value = MockStatus.Error(rr.reason); shutdown(); return START_NOT_STICKY
+                }
+            }
+        }
+        val r = if (route != null) CoordinateResult.Valid(route.points.first()) else CoordinateValidator.validate(
             intent?.getDoubleExtra(EXTRA_LAT, Double.NaN) ?: Double.NaN,
             intent?.getDoubleExtra(EXTRA_LNG, Double.NaN) ?: Double.NaN,
         )
@@ -79,6 +92,8 @@ class MockLocationService : Service() {
         if (st !is MockStatus.Running) { shutdown(); return START_NOT_STICKY }
         _current.value = r.coordinates
         _endsAt.value = deadline
+        _routeInfo.value = null
+        val startedAt = SystemClock.elapsedRealtime()
         loop = scope.launch {
             while (isActive) {
                 if (AutoStop.isExpired(System.currentTimeMillis(), deadline)) {
@@ -86,7 +101,15 @@ class MockLocationService : Service() {
                     withContext(Dispatchers.Main) { shutdown() }
                     break
                 }
-                controller.push(r.coordinates, accuracy, 0.0)
+                if (route == null) {
+                    controller.push(r.coordinates, accuracy, 0.0)
+                } else {
+                    val pos = route.positionAt((SystemClock.elapsedRealtime() - startedAt) / 1000.0)
+                    controller.push(pos.coordinates, accuracy, 0.0, pos.speed, pos.bearing)
+                    _current.value = pos.coordinates
+                    _routeInfo.value = if (pos.finished) "Route finished, holding the last point"
+                        else "Route: heading to point ${pos.nextPoint} of ${route.points.size}"
+                }
                 delay(1_000)
             }
         }
@@ -124,6 +147,7 @@ class MockLocationService : Service() {
         controller.stop()
         _current.value = null
         _endsAt.value = null
+        _routeInfo.value = null
         if (_status.value is MockStatus.Running) _status.value = MockStatus.Idle
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -134,6 +158,7 @@ class MockLocationService : Service() {
         controller.stop()
         _current.value = null
         _endsAt.value = null
+        _routeInfo.value = null
         scope.cancel()
         super.onDestroy()
     }
@@ -154,6 +179,22 @@ class MockLocationService : Service() {
         private val _endsAt = MutableStateFlow<Long?>(null)
         /** When the auto-stop timer will end the current mock (wall-clock ms), or null when it is off. */
         val endsAt: StateFlow<Long?> = _endsAt
+        private val _routeInfo = MutableStateFlow<String?>(null)
+        /** Progress line while a route runs, or null for a single point. */
+        val routeInfo: StateFlow<String?> = _routeInfo
+        private const val EXTRA_ROUTE_LATS = "route_lats"
+        private const val EXTRA_ROUTE_LNGS = "route_lngs"
+        private const val EXTRA_ROUTE_KMH = "route_kmh"
+
+        /** Moves the mock along [points] at [speedKmh], then holds the last point. Validated again by [Route.of]. */
+        fun startRoute(context: Context, points: List<Coordinates>, speedKmh: Double, accuracy: Float = 5f, label: String? = null) {
+            val i = Intent(context, MockLocationService::class.java)
+                .putExtra(EXTRA_ROUTE_LATS, points.map { it.latitude }.toDoubleArray())
+                .putExtra(EXTRA_ROUTE_LNGS, points.map { it.longitude }.toDoubleArray())
+                .putExtra(EXTRA_ROUTE_KMH, speedKmh)
+                .putExtra(EXTRA_ACC, accuracy).putExtra(EXTRA_LABEL, label)
+            ContextCompat.startForegroundService(context, i)
+        }
 
         fun start(context: Context, c: Coordinates, accuracy: Float = 5f, label: String? = null) {
             val i = Intent(context, MockLocationService::class.java)
