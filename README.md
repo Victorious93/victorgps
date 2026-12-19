@@ -28,7 +28,7 @@
 - **Saved profiles** in Room (name, coordinates, accuracy, optional target-app tag) with one-tap quick switching.
 - First-launch **disclaimer** and an **onboarding** screen with an "Open Developer settings" button.
 - In-app help and a [how-to manual](docs/MANUAL.md).
-- Planned: address / place geocoding (search accepts coordinates only today).
+- Place search: type a place or address and pick from up to five matches. It uses the phone's own geocoder (usually Google Play services); phones without one keep coordinate search.
 
 Built with Kotlin, Jetpack Compose, Hilt and Room. Package id: `com.victorious.gps`, minSdk 26.
 
