@@ -14,8 +14,8 @@ foreground service with Stop, Room profiles with quick switching, disclaimer and
 - [x] Optional auto-stop timer (Off, 15, 30 or 60 minutes) so a forgotten mock does not keep faking the
       location system-wide. (`domain/AutoStop`, Dec 17)
 - [x] A clear banner while mocking is active, in addition to the notification. (Dec 17)
-- [ ] Address and place search (README lists it as planned; search accepts coordinates only today). Use a geocoder
-      that allows app use, with its own user agent and rate limits.
+- [x] Address and place search through the phone's own `android.location.Geocoder` (no extra service or key;
+      unavailable on phones without a geocoder, which keep coordinate search). (`domain/PlaceSearch`, Dec 19)
 
 ## G3 — Testing helpers
 

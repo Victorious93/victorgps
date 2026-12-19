@@ -36,6 +36,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,8 +46,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.victorious.gps.data.Profile
+import kotlinx.coroutines.launch
 import com.victorious.gps.data.ProfileTransfer
 import com.victorious.gps.domain.AutoStop
+import com.victorious.gps.data.PlaceGeocoder
+import com.victorious.gps.domain.Place
+import com.victorious.gps.domain.PlaceSearch
+import com.victorious.gps.domain.SearchInput
 import com.victorious.gps.domain.Route
 import com.victorious.gps.domain.CoordinateResult
 import com.victorious.gps.domain.CoordinateValidator
@@ -195,19 +201,44 @@ private fun MapTab(
 ) {
     var query by remember { mutableStateOf("") }
     var saveFor by remember { mutableStateOf<Coordinates?>(null) }
+    var searching by remember { mutableStateOf(false) }
+    var results by remember { mutableStateOf<List<Place>>(emptyList()) }
+    val context = LocalContext.current
+    val geocoder = remember(context) { PlaceGeocoder(context.applicationContext) }
+    val scope = rememberCoroutineScope()
     val parsed = CoordinateValidator.parse(latText, lngText)
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
                 value = query, onValueChange = { query = it }, singleLine = true,
-                label = { Text("Search \"lat, lng\"") }, modifier = Modifier.weight(1f),
+                label = { Text("Search place or \"lat, lng\"") }, modifier = Modifier.weight(1f),
             )
-            Button(onClick = {
-                when (val r = CoordinateValidator.parseQuery(query)) {
-                    is CoordinateResult.Valid -> onLatLng(fmt(r.coordinates.latitude), fmt(r.coordinates.longitude))
-                    is CoordinateResult.Invalid -> onError(r.reason)
+            Button(enabled = !searching, onClick = {
+                when (val input = PlaceSearch.classify(query)) {
+                    is SearchInput.Coords -> onLatLng(fmt(input.coordinates.latitude), fmt(input.coordinates.longitude))
+                    is SearchInput.Reject -> onError(input.reason)
+                    is SearchInput.PlaceName -> {
+                        searching = true
+                        scope.launch {
+                            val outcome = geocoder.search(input.text)
+                            searching = false
+                            when (outcome) {
+                                is PlaceGeocoder.Outcome.Found ->
+                                    if (outcome.places.size == 1) {
+                                        val c = outcome.places[0].coordinates
+                                        onLatLng(fmt(c.latitude), fmt(c.longitude))
+                                    } else {
+                                        results = outcome.places
+                                    }
+                                PlaceGeocoder.Outcome.NothingFound -> onError("No place found for \"${input.text}\"")
+                                PlaceGeocoder.Outcome.Unavailable ->
+                                    onError("This phone has no place search. Enter coordinates instead.")
+                                is PlaceGeocoder.Outcome.Failed -> onError(outcome.reason)
+                            }
+                        }
+                    }
                 }
-            }, modifier = Modifier.padding(top = 8.dp)) { Text("Go") }
+            }, modifier = Modifier.padding(top = 8.dp)) { Text(if (searching) "…" else "Go") }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val num = KeyboardOptions(keyboardType = KeyboardType.Decimal)
@@ -231,6 +262,26 @@ private fun MapTab(
             }) { Text("Save profile") }
             TextButton(onClick = onCycleAutoStop) { Text("Auto-stop: ${AutoStop.label(autoStopMinutes)}") }
         }
+    }
+    if (results.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { results = emptyList() },
+            title = { Text("Pick a place") },
+            text = {
+                LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                    items(results) { place ->
+                        Text(
+                            place.label,
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                onLatLng(fmt(place.coordinates.latitude), fmt(place.coordinates.longitude))
+                                results = emptyList()
+                            }.padding(vertical = 10.dp),
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { results = emptyList() }) { Text("Cancel") } },
+        )
     }
     saveFor?.let { c ->
         ProfileDialog(Profile(name = "", latitude = c.latitude, longitude = c.longitude), onDismiss = { saveFor = null }) {
